@@ -64,6 +64,15 @@ port(
 	io_cycle    : out std_logic;
 	ext_cycle   : out std_logic;
 	refresh     : out std_logic;
+	pref_vic    : out std_logic;  -- EXT1: VIC character-generator address
+	pref_vc     : out std_logic;  -- EXT0: next VIC video-matrix address
+	pref_cpu    : out std_logic;  -- CPU0: next translated CPU address
+	pref_addr   : out std_logic_vector(15 downto 0); -- matching C64 address
+	pref_ioE    : out std_logic;  -- decoded selects for pref_addr
+	pref_ioF    : out std_logic;
+	pref_romL   : out std_logic;
+	pref_romH   : out std_logic;
+	pref_UMAXromH : out std_logic;
 
 	cia_mode    : in  std_logic;
 	turbo_mode  : in  std_logic_vector(1 downto 0);
@@ -185,6 +194,7 @@ type sysCycleDef is (
 signal sysCycle     : sysCycleDef := sysCycleDef'low;
 signal preCycle     : sysCycleDef := sysCycleDef'low;
 signal sysEnable    : std_logic;
+
 signal rfsh_cycle   : unsigned(1 downto 0);
 
 signal dma_active   : std_logic;
@@ -258,6 +268,15 @@ signal vicBus       : unsigned(7 downto 0);
 signal vicDi        : unsigned(7 downto 0);
 signal vicDiAec     : unsigned(7 downto 0);
 signal vicAddr      : unsigned(15 downto 0);
+signal pref_vic_s   : std_logic;
+signal pref_vc_s    : std_logic;
+signal pref_cpu_s   : std_logic;
+signal pref_addr_s  : std_logic_vector(15 downto 0);
+signal prefIoE_dec  : std_logic;
+signal prefIoF_dec  : std_logic;
+signal prefRomL_dec : std_logic;
+signal prefRomH_dec : std_logic;
+signal prefUmax_dec : std_logic;
 signal vicData      : unsigned(7 downto 0);
 signal lastVicDi    : unsigned(7 downto 0);
 signal vicAddr1514  : unsigned(1 downto 0);
@@ -350,6 +369,27 @@ begin
 io_cycle <= '1' when
 	(sysCycle >= CYCLE_EXT0 and sysCycle <= CYCLE_EXT3) or
 	(sysCycle >= CYCLE_EXT4 and sysCycle <= CYCLE_EXT7 and rfsh_cycle /= "00")  else '0';
+
+-- Three independent prefetch launch points for the PSRAM bridge. All addresses
+-- are exported explicitly; they do not depend on which bus the live C64 cycle
+-- is showing. EXT1 carries the registered VIC g-access address used by the VIC0
+-- read. CPU1 is the first cycle after the VIC column counter advances, so the
+-- registered vicAddr there is the exact c-access/video-matrix address that the
+-- later CPUC read will use (including ECM masking and sprite-cycle overrides).
+-- CPU0 is the first cycle after the T65 has accepted the current read data and
+-- presented the next CPU address, so the bridge sees that address for CPUC.
+pref_vic_s  <= '1' when sysCycle = CYCLE_EXT1 else '0';
+pref_vc_s   <= '1' when sysCycle = CYCLE_CPU1 else '0';
+pref_cpu_s  <= '1' when sysCycle = CYCLE_CPU0 else '0';
+
+pref_addr_s <= std_logic_vector(vicAddr) when sysCycle = CYCLE_EXT1 else
+               std_logic_vector(vicAddr) when sysCycle = CYCLE_CPU1 else
+               std_logic_vector(cpuAddr);
+
+pref_vic  <= pref_vic_s;
+pref_vc   <= pref_vc_s;
+pref_cpu  <= pref_cpu_s;
+pref_addr <= pref_addr_s;
 
 -- -----------------------------------------------------------------------
 -- System state machine, controls bus accesses
@@ -496,6 +536,14 @@ port map (
 	cs_romH => romH,
 	cs_UMAXromH => UMAXromH,
 
+	pref_addr     => unsigned(pref_addr_s),
+	pref_is_cpu   => pref_cpu_s,
+	pref_ioE      => prefIoE_dec,
+	pref_ioF      => prefIoF_dec,
+	pref_romL     => prefRomL_dec,
+	pref_romH     => prefRomH_dec,
+	pref_UMAXromH => prefUmax_dec,
+
 	c64rom_addr => c64rom_addr,
 	c64rom_data => c64rom_data,
 	c64rom_wr => c64rom_wr
@@ -504,6 +552,15 @@ port map (
 IOE <= ioe_i;
 IOF <= iof_i;
 cs_io <= cs_vic or cs_sid or cs_color or cs_cia1 or cs_cia2 or ioe_i or iof_i;
+
+-- Export the prefetch decode from the same address that was registered for
+-- the bridge. These are combinational and are captured together with the
+-- translated address in c64.sv.
+pref_ioE      <= prefIoE_dec;
+pref_ioF      <= prefIoF_dec;
+pref_romL     <= prefRomL_dec;
+pref_romH     <= prefRomH_dec;
+pref_UMAXromH <= prefUmax_dec;
 
 process(clk32)
 begin

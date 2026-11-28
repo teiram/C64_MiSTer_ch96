@@ -1,0 +1,9 @@
+v 4
+file "/home/mteira/src/chameleon96/mister/cores/C64_MiSTer/" "sim/tb_cpu_enable_stall.vhd" "4765eb26738abc38efcfdc35fa493d4466ddae03" "20261128140738.950":
+  entity c64_phase_stall_model at 14( 649) + 0 on 31;
+  architecture rtl of c64_phase_stall_model at 29( 981) + 0 on 32;
+  entity tb_cpu_enable_stall at 84( 2345) + 0 on 33;
+  architecture sim of tb_cpu_enable_stall at 90( 2432) + 0 on 34;
+file "/home/mteira/src/chameleon96/mister/cores/C64_MiSTer/" "rtl/video_vicII_656x.vhd" "0f716a736c79d22b3ac3416a6965bf3ec7c1852b" "20261128143911.665":
+  entity video_vicii_656x at 18( 665) + 0 on 37;
+  architecture rtl of video_vicii_656x at 78( 2190) + 0 on 38;

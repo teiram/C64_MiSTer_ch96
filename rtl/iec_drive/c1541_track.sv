@@ -23,7 +23,8 @@
 //
 // Image loading:
 //   - c64.cpp (ARM) loads complete G64 (or converted D64) images into DDRAM.
-//   - FGPA: Base addresses: 0x06000000 (Drive 8) and 0x06040000 (Drive 9).
+//   - FPGA word addresses: DE10 0x06000000 / 0x06040000,
+//     Chameleon96 0x03700000 / 0x03740000 (see HPS C64_GCR_DDR_BASE).
 //	 - FGPA: 64bit index address   ARM: bytes address (=FPGA address *8)
 //
 // Foreground Tasks:
@@ -142,7 +143,13 @@ iecdrv_sync #(1) reset_sync  (clk, reset,      reset_s);
 // DDRAM Interface Logic
 // -----------------------------------------------------------------------------
 
+// HPS-side GCR shadow bases are byte addresses: 0x30000000 on DE10-nano and
+// 0x1B800000 on Chameleon96. DDRAM_ADDR is a 64-bit word address, hence >>3.
+`ifdef MISTER_CHAMELEON96
+wire [28:0] ddr_base_addr_q = 29'h03700000 + (drive_num ? 29'h00040000 : 29'h0);
+`else
 wire [28:0] ddr_base_addr_q = 29'h06000000 + (drive_num ? 29'h00040000 : 29'h0);
+`endif
 reg  [28:0] ddr_offset_q;
 
 assign DDRAM_ADDR     = ddr_base_addr_q + ddr_offset_q;

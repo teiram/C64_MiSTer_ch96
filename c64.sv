@@ -25,8 +25,27 @@
 
 module emu
 (
+`ifdef MISTER_CHAMELEON96
+	`include "template/sys/emu_ports.vh"
+`else
 	`include "sys/emu_ports.vh"
+`endif
 );
+
+`ifdef MISTER_CHAMELEON96
+// Chameleon96 has no FPGA-side SDRAM; keep the framework pins idle.
+assign SDRAM_DQ   = 'Z;
+assign SDRAM_A    = '0;
+assign SDRAM_BA   = '0;
+assign SDRAM_DQML = 1;
+assign SDRAM_DQMH = 1;
+assign SDRAM_nCS  = 1;
+assign SDRAM_nCAS = 1;
+assign SDRAM_nRAS = 1;
+assign SDRAM_nWE  = 1;
+assign SDRAM_CLK  = 0;
+assign SDRAM_CKE  = 0;
+`endif
 
 wire [7:0]  drv_ddram_burstcnt;
 wire [28:0] drv_ddram_addr;
@@ -47,6 +66,7 @@ assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 assign LED_DISK   = 0;
 assign LED_POWER  = 0;
 assign LED_USER   = |drive_led | ioctl_download | ioctl_upload | ezfl_mod | tape_led | ~disk_ready;
+
 reg    close_osd  = 0;
 assign BUTTONS    = {1'b0, close_osd};
 assign VGA_DISABLE = 0;
@@ -174,6 +194,43 @@ wire clk_sys;
 wire clk64;
 wire clk48;
 
+`ifdef MISTER_CHAMELEON96
+// Separate PSRAM PLL: 64 MHz spare, 128 MHz fabric/SCLK, 128 MHz capture clock.
+// The dynamic phase-shift ports are driven by the calibration state machine.
+wire clk_psram, clk_cap, psram_locked;
+wire psram_phase_en, psram_updn, psram_phase_done;
+wire [4:0] psram_cntsel;
+wire psram_cal_done, psram_cal_fail, psram_cal_busy;
+wire [63:0] psram_cal_status;
+wire psram_cal_ready, psram_busy, psram_prefetch_hit;
+
+pll_psram pll_psram
+(
+	// clk64 is 2x the C64 machine clock in both PAL and NTSC. With M=5 and
+	// C1/C2=2.5 this makes PSRAM SCLK/capture exactly 4x clk_sys, so there is
+	// no beat between the bridge and the core after PLL reconfiguration.
+	.refclk(clk64),
+	.rst(RESET),
+	.outclk_0(),
+	.outclk_1(clk_psram),
+	.outclk_2(clk_cap),
+	.locked(psram_locked),
+	.phase_en(psram_phase_en),
+	.scanclk(CLK_50M),
+	.updn(psram_updn),
+	.cntsel(psram_cntsel),
+	.phase_done(psram_phase_done)
+);
+
+// As in the validated Atari/ZX ports, PSRAM init follows either PLL unlock.
+// A video-mode PLL reconfiguration must not leave stale calibration state.
+wire psram_init = ~(pll_locked && psram_locked);
+`else
+wire psram_cal_ready = 1'b1;
+wire psram_busy      = 1'b0;
+wire psram_init      = 1'b0;
+`endif
+
 pll pll
 (
 	.refclk(CLK_50M),
@@ -288,7 +345,7 @@ always @(posedge clk_sys) begin
 	reset_n <= !reset_counter;
 	old_download <= ioctl_download;
 
-	if (RESET | status[0] | status[17] | buttons[1] | !pll_locked | (ntsc_prev != ntsc)) begin
+	if (RESET | status[0] | status[17] | buttons[1] | psram_init | !psram_cal_ready | (ntsc_prev != ntsc)) begin
 		if(RESET) do_erase <= 1;
 		reset_counter <= 100000;
 	end
@@ -432,6 +489,31 @@ wire  [7:0] cart_wrdata;
 wire [24:0] cart_addr;
 wire cart_mem_req;
 
+`ifdef MISTER_CHAMELEON96
+// The PSRAM bridge needs a registered address matching whichever early strobe
+// is active. fpga64 exports the exact VIC/CPU address, and cartridge translates
+// it as a read independently of the live bus selection. EXT1 is the VIC g-access
+// address, CPU1 is the registered VIC c-access/video-matrix address after the
+// column increment, and CPU0 is the T65's next address; the bridge captures each
+// one on the following clk_sys edge.
+wire pref_vic_raw, pref_vc_raw, pref_cpu_raw;
+wire pref_romL_raw, pref_romH_raw, pref_UMAXromH_raw;
+wire pref_IOE_raw, pref_IOF_raw;
+wire [15:0] pref_addr16;
+wire [24:0] pref_cart_addr;
+reg pref_vic_q = 0, pref_vc_q = 0, pref_cpu_q = 0;
+reg [24:0] pref_addr_q = 0;
+always @(posedge clk_sys) begin
+	if (pref_vic_raw || pref_vc_raw || pref_cpu_raw) pref_addr_q <= pref_cart_addr;
+	pref_vic_q <= pref_vic_raw;
+	pref_vc_q  <= pref_vc_raw;
+	pref_cpu_q <= pref_cpu_raw;
+end
+`else
+wire [15:0] pref_addr16   = c64_addr;
+wire [24:0] pref_cart_addr = cart_addr;
+`endif
+
 cartridge cartridge
 (
 	.clk32(clk_sys),
@@ -469,6 +551,13 @@ cartridge cartridge
 	.IO_rd(cart_oe),
 	.IO_data(cart_data),
 	.addr_in(c64_addr),
+	.pref_addr_in(pref_addr16),
+	.pref_romL(pref_romL_raw),
+	.pref_romH(pref_romH_raw),
+	.pref_UMAXromH(pref_UMAXromH_raw),
+	.pref_IOE(pref_IOE_raw),
+	.pref_IOF(pref_IOF_raw),
+	.pref_mem_addr(pref_cart_addr),
 	.data_in(c64_data_out),
 	.data_out(c64_data_in),
 
@@ -875,9 +964,71 @@ always @(posedge clk_sys) begin
 	end
 end
 
+`ifndef MISTER_CHAMELEON96
 assign SDRAM_CKE  = 1;
+`endif
+
+wire [24:0] mem_addr = io_cycle ? (cart_mem_req ? cart_addr   : io_cycle_addr ) :
+                       ext_cycle ? reu_ram_addr : cart_addr;
+wire        mem_ce   = io_cycle ? (cart_mem_req ? cart_ce     : io_cycle_ce   ) :
+                       ext_cycle ? reu_ram_ce   : cart_ce;
+wire        mem_we   = io_cycle ? (cart_mem_req ? cart_we     : io_cycle_we   ) :
+                       ext_cycle ? reu_ram_we   : cart_we;
+wire  [7:0] mem_din  = io_cycle ? (cart_mem_req ? cart_wrdata : io_cycle_data ) :
+                       ext_cycle ? reu_ram_dout : cart_wrdata;
 
 wire [7:0] sdram_data;
+`ifdef MISTER_CHAMELEON96
+wire [7:0] psram_data;
+`endif
+
+`ifdef MISTER_CHAMELEON96
+psram_sdram psram_sdram
+(
+	.PSRAM_SCLK(PSRAM_SCLK),
+	.PSRAM_CE_N(PSRAM_CE_N),
+	.PSRAM_SIO_OUT(PSRAM_SIO_OUT),
+	.PSRAM_SIO_OE(PSRAM_SIO_OE),
+	.PSRAM_SIO_IN(PSRAM_SIO_IN),
+
+	.PSRAM2_SCLK(PSRAM2_SCLK),
+	.PSRAM2_CE_N(PSRAM2_CE_N),
+	.PSRAM2_SIO_OUT(PSRAM2_SIO_OUT),
+	.PSRAM2_SIO_OE(PSRAM2_SIO_OE),
+	.PSRAM2_SIO_IN(PSRAM2_SIO_IN),
+
+	.init(psram_init),
+	.clk(clk_psram),
+	.clk_ref(clk_sys),
+	.clk_cap(clk_cap),
+	.scanclk(CLK_50M),
+	.pll_phase_done(psram_phase_done),
+	.pll_phase_en(psram_phase_en),
+	.pll_updn(psram_updn),
+	.pll_cntsel(psram_cntsel),
+	.cal_done(psram_cal_done),
+	.cal_fail(psram_cal_fail),
+	.cal_busy(psram_cal_busy),
+	.cal_status(psram_cal_status),
+	.cal_ready(psram_cal_ready),
+
+	.addr(mem_addr),
+	.din(mem_din),
+	.dout(psram_data),
+	.ce(mem_ce),
+	.we(mem_we),
+	.refresh(refresh),
+
+	.pref_vic(pref_vic_q),
+	.pref_vc(pref_vc_q),
+	.pref_cpu(pref_cpu_q),
+	.pref_addr(pref_addr_q),
+
+	.prefetch_hit(psram_prefetch_hit),
+	.busy(psram_busy)
+);
+assign sdram_data = psram_data;
+`else
 sdram sdram
 (
 	.sd_addr(SDRAM_A),
@@ -893,12 +1044,13 @@ sdram sdram
 	.clk(clk64),
 	.init(~pll_locked),
 	.refresh(refresh),
-	.addr( io_cycle ? (cart_mem_req ? cart_addr   : io_cycle_addr ) : ext_cycle ? reu_ram_addr : cart_addr   ),
-	.ce  ( io_cycle ? (cart_mem_req ? cart_ce     : io_cycle_ce   ) : ext_cycle ? reu_ram_ce   : cart_ce     ),
-	.we  ( io_cycle ? (cart_mem_req ? cart_we     : io_cycle_we   ) : ext_cycle ? reu_ram_we   : cart_we     ),
-	.din ( io_cycle ? (cart_mem_req ? cart_wrdata : io_cycle_data ) : ext_cycle ? reu_ram_dout : cart_wrdata ),
+	.addr(mem_addr),
+	.ce  (mem_ce),
+	.we  (mem_we),
+	.din (mem_din),
 	.dout( sdram_data )
 );
+`endif
 
 wire  [7:0] c64_data_out;
 wire  [7:0] c64_data_in;
@@ -927,10 +1079,26 @@ fpga64_sid_iec fpga64
 	.clk32(clk_sys),
 	.reset_n(reset_n),
 	.pause(freeze),
+`ifdef MISTER_CHAMELEON96
+	.pref_vic(pref_vic_raw),
+	.pref_vc(pref_vc_raw),
+	.pref_cpu(pref_cpu_raw),
+	.pref_addr(pref_addr16),
+	.pref_romL(pref_romL_raw),
+	.pref_romH(pref_romH_raw),
+	.pref_UMAXromH(pref_UMAXromH_raw),
+	.pref_IOE(pref_IOE_raw),
+	.pref_IOF(pref_IOF_raw),
+`endif
 	.pause_out(c64_pause),
 	.bios(status[15:14]),
 	
+`ifdef MISTER_CHAMELEON96
+	// Turbo CPU accesses have too little address setup for PSRAM.
+	.turbo_mode(2'b00),
+`else
 	.turbo_mode({status[47] & ~disk_access, status[46]}),
+`endif
 	.turbo_speed(status[49:48]),
 
 	.ps2_key(key),

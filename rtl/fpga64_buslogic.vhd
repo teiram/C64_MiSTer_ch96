@@ -79,7 +79,17 @@ entity fpga64_buslogic is
 		cs_ioF      : out std_logic;
 		cs_romL     : out std_logic;
 		cs_romH     : out std_logic;
-		cs_UMAXromH : out std_logic
+		cs_UMAXromH : out std_logic;
+
+		-- Decoded select signals for the PSRAM prefetch address. The live
+		-- selects above follow the current bus, not the prefetch address.
+		pref_addr     : in  unsigned(15 downto 0);
+		pref_is_cpu   : in  std_logic;
+		pref_ioE      : out std_logic;
+		pref_ioF      : out std_logic;
+		pref_romL     : out std_logic;
+		pref_romH     : out std_logic;
+		pref_UMAXromH : out std_logic
 	);
 end fpga64_buslogic;
 
@@ -384,6 +394,57 @@ begin
 	cs_romL <= cs_romLLoc;
 	cs_romH <= cs_romHLoc;
 	cs_UMAXromH <= cs_UMAXromHLoc;
+
+	-- Prefetch decode. This mirrors the read-decode cases of the live process
+	-- above, but uses the exported prefetch address and its own bus context.
+	-- CPU0 carries the T65 address for the next CPUC read, while EXT1/EXT0
+	-- carry VIC addresses; the live bus at those points is not the same thing.
+	process(pref_addr, pref_is_cpu, bankSwitch, exrom, game)
+		variable pref_ultimax : std_logic;
+	begin
+		pref_ioE      <= '0';
+		pref_ioF      <= '0';
+		pref_romL     <= '0';
+		pref_romH     <= '0';
+		pref_UMAXromH <= '0';
+
+		pref_ultimax := exrom and (not game);
+
+		if pref_is_cpu = '1' then
+			case pref_addr(15 downto 12) is
+				when X"E" | X"F" =>
+					if pref_ultimax = '1' then
+						pref_romH <= '1';
+					end if;
+				when X"D" =>
+					if pref_ultimax = '0' and bankSwitch(1) = '0' and bankSwitch(0) = '0' then
+						null; -- 64K RAM layout
+					elsif pref_ultimax = '1' or bankSwitch(2) = '1' then
+						case pref_addr(11 downto 8) is
+							when X"E" => pref_ioE <= '1';
+							when X"F" => pref_ioF <= '1';
+							when others => null;
+						end case;
+					end if;
+				when X"A" | X"B" =>
+					if pref_ultimax = '0' and exrom = '0' and game = '0' and bankSwitch(1) = '1' then
+						pref_romH <= '1';
+					end if;
+				when X"8" | X"9" =>
+					if pref_ultimax = '1' or (exrom = '0' and bankSwitch(1) = '1' and bankSwitch(0) = '1') then
+						pref_romL <= '1';
+					end if;
+				when others =>
+					null;
+			end case;
+		else
+			if pref_ultimax = '0' and pref_addr(14 downto 12) = "001" then
+				null; -- internal character ROM, no external PSRAM access
+			elsif pref_ultimax = '1' and pref_addr(13 downto 12) = "11" then
+				pref_UMAXromH <= '1';
+			end if;
+		end if;
+	end process;
 
 	dataToVic  <= unsigned(charData) when vicCharLoc = '1' else ramData;
 	systemAddr <= currentAddr;

@@ -43,6 +43,13 @@ module cartridge
 	output            IO_rd,
 	output reg  [7:0] IO_data,
 	input      [15:0] addr_in,             // address from cpu
+	input      [15:0] pref_addr_in,        // address for an early PSRAM prefetch
+	input             pref_romL,           // decoded selects for pref_addr_in
+	input             pref_romH,
+	input             pref_UMAXromH,
+	input             pref_IOE,
+	input             pref_IOF,
+	output     [24:0] pref_mem_addr,       // translated prefetch address
 	input       [7:0] data_in,  			   // data from cpu going to sdram
 	output      [7:0] data_out,
 	
@@ -823,6 +830,37 @@ begin
 	get_bank = ram ? {6'b000001, bank[2:0]} : {1'b1, bank[7:0]};
 end
 endfunction
+
+// Address translation for the PSRAM prefetch path. It mirrors the combinational
+// part of addr_out for a read, but uses the decoded selects for the prefetch
+// address itself. The live romH/romL/IOE/IOF signals belong to whatever address
+// is on the C64 bus at the prefetch strobe (VIC at CPUF), so using them here
+// translates the prefetch to the wrong PSRAM bank.
+function [24:0] translate_addr;
+	input [15:0] a;
+	reg   [24:0] r;
+	reg          p_ioe, p_iof;
+begin
+	r = {9'd0, a};
+	p_ioe = pref_IOE && IOE_ena;
+	p_iof = pref_IOF && IOF_ena;
+	if(reset_n) begin
+		if(pref_romH) r[24:13] = get_bank(bank_hi, romH_we);
+		if(pref_romL) r = {get_bank(bank_lo, romL_we), a[12:0] & mask_lo};
+		if(p_ioe) r[24:13] = get_bank(IOE_bank, IOE_wr_ena);
+		if(p_iof) r[24:13] = get_bank(IOF_bank, IOF_wr_ena);
+		if(pref_UMAXromH) r[24:12] = {get_bank(bank_hi, 0), 1'b1};
+		case(cart_id)
+			54: if(rom_kbb && a[15:13] == 3'b111) r[24:13] = get_bank(2, 0);
+			99: if(pref_IOE) r[24:8] = {3'b011, geo_bank};
+			default:;
+		endcase
+	end
+	translate_addr = r;
+end
+endfunction
+
+assign pref_mem_addr = translate_addr(pref_addr_in);
 
 reg [24:0] addr_out;
 
