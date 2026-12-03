@@ -13,7 +13,7 @@
 //
 // Build/run:
 //   iverilog -g2012 -o sim/vvp/tb_lean_psram.vvp \
-//        rtl/psram.sv sim/aps6404l_model.sv sim/tb_lean_psram.sv
+//        template/sys/psram/psram.sv template/sys/psram/sim/aps6404l_model.sv sim/tb_lean_psram.sv
 //   vvp sim/vvp/tb_lean_psram.vvp
 
 `ifndef T_NS

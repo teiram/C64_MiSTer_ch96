@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 mkdir -p sim/vvp
 
 iverilog -g2012 -o sim/vvp/tb_base_bram.vvp \
-    rtl/psram_sdram.sv rtl/psram.sv rtl/psram_cal3.sv rtl/psram_dps.sv \
-    sim/aps6404l_model.sv sim/tb_base_bram.sv
+    rtl/psram_sdram.sv template/sys/psram/psram.sv template/sys/psram/psram_cal3.sv template/sys/psram/psram_dps.sv \
+    template/sys/psram/sim/aps6404l_model.sv sim/tb_base_bram.sv
 
 vvp sim/vvp/tb_base_bram.vvp

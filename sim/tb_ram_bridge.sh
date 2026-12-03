@@ -14,7 +14,7 @@ FLAGS=""
 [ -n "$VCD" ] && FLAGS="$FLAGS -DVCD"
 
 iverilog -g2012 $FLAGS -o sim/vvp/tb_psram_sdram.vvp \
-    rtl/psram_sdram.sv rtl/psram.sv rtl/psram_cal3.sv rtl/psram_dps.sv \
-    sim/aps6404l_model.sv sim/tb_psram_sdram.sv
+    rtl/psram_sdram.sv template/sys/psram/psram.sv template/sys/psram/psram_cal3.sv template/sys/psram/psram_dps.sv \
+    template/sys/psram/sim/aps6404l_model.sv sim/tb_psram_sdram.sv
 
 vvp sim/vvp/tb_psram_sdram.vvp

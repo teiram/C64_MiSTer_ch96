@@ -10,9 +10,6 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/rtcF83.sv
 # PSRAM PLL + controller stack (dual APS6404L on the loan I/O bus).
 set_global_assignment -name QIP_FILE rtl/psram/pll_psram.qip
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/psram_sdram.sv
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/psram.sv
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/psram_cal3.sv
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/psram_dps.sv
 
 set_global_assignment -name VHDL_FILE rtl/dprom.vhd
 set_global_assignment -name VHDL_FILE rtl/spram.vhd
